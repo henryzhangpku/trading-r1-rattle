@@ -85,3 +85,7 @@ This is a [partial port](docs/reference.md#scope) of the research terminal. It d
 If you find a calculation worth checking, [open an issue](https://github.com/henryzhangpku/trading-r1-rattle/issues/new) with fictional inputs, the command and your expected result. Keep credentials and private financial data out of reports.
 
 [Apache 2.0](LICENSE) · [Attribution](NOTICE) · Independent of Anthropic and Tauric Research
+
+---
+
+Part of [Awesome Rattle Finance](https://github.com/henryzhangpku/awesome-rattle-finance) · [Explore the free browser labs](https://henryzhangpku.github.io/awesome-rattle-finance/)
