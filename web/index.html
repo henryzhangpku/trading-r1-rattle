@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading-R1 in Rattle | Free DCF calculator and price risk analysis</title>
+<meta name="description" content="Explore discounted cash flow valuations, sensitivity tables, volatility and drawdown in your browser. An independent demo based on Tauric Research’s Trading-R1 and Anthropic’s Rattle. No API keys.">
+<link rel="canonical" href="https://henryzhangpku.github.io/trading-r1-rattle-demo/">
+<meta property="og:title" content="Trading-R1 in Rattle · Interactive finance lab">
+<meta property="og:description" content="Change the cash flows, test a discount rate or explore price risk. Free, local, no sign-up.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://henryzhangpku.github.io/trading-r1-rattle-demo/">
+<meta property="og:image" content="https://henryzhangpku.github.io/trading-r1-rattle-demo/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#080f16">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header><nav class="wrap">
+<a class="brand" href="./"><img src="icon.svg" width="34" height="34" alt="">Trading-R1 <span>in Rattle</span></a>
+<div class="links"><a href="#method">Method</a><a href="https://github.com/henryzhangpku/trading-r1-rattle-demo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18"/></svg>GitHub ↗</a></div>
+</nav></header>
+<main class="wrap">
+<div class="intro">
+<div><div class="eyebrow"><i></i> Browser demo · No API key</div>
+<h1>Financial research lab</h1>
+<p>An independent adaptation of <a href="https://github.com/TauricResearch/Trading-R1">Tauric Research’s Trading-R1 ↗</a> with <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle ↗</a>.</p>
+</div>
+<div class="actions">
+<button id="reset"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7M4 4v7h7"/></svg>Reset</button>
+<button id="export" class="primary" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Export report</button>
+</div></div>
+<noscript>Enable JavaScript and WebAssembly to run this demo.</noscript>
+<div class="tabs" role="group" aria-label="Analysis">
+<button id="valuation" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 20V10m7 10V4m7 16v-7"/></svg>DCF valuation</button>
+<button id="risk" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Price risk</button>
+</div>
+<p id="error" role="alert" hidden></p>
+<div class="dashboard">
+<section class="panel controls">
+<div id="dcfForm">
+<h2>Cash flow assumptions</h2>
+<p>Use the fictional example or enter your own numbers in millions of dollars.</p>
+<fieldset><legend>Annual free cash flow <span>($M)</span></legend>
+<div class="fields">
+<label>Year 1<input id="y1" type="number" min="0" max="1000000" step="any" value="10"></label>
+<label>Year 2<input id="y2" type="number" min="0" max="1000000" step="any" value="11"></label>
+<label>Year 3<input id="y3" type="number" min="0" max="1000000" step="any" value="12"></label>
+</div></fieldset>
+<div class="range"><label for="rate">Discount rate</label><output for="rate" id="rateText">10%</output>
+<input id="rate" type="range" min="6" max="16" value="10" step=".5">
+<small>6%</small><small>16%</small></div>
+<div class="range"><label for="growth">Perpetual growth</label><output for="growth" id="growthText">2%</output>
+<input id="growth" type="range" min="0" max="5" value="2" step=".5">
+<small>0%</small><small>5%</small></div>
+</div>
+<div id="riskForm" hidden>
+<h2>Closing prices</h2>
+<p>Choose a fictional series or paste your own prices, oldest first. Your data stays in this tab.</p>
+<label>Price series<select id="sample"><option value="rebound">Drawdown and recovery</option><option value="rise">Steady climb</option><option value="fall">Volatile decline</option><option value="custom">Custom prices</option></select></label>
+<label>Prices<textarea id="prices" rows="4" spellcheck="false" maxlength="45000"></textarea></label>
+<small>Use commas, spaces or new lines. 3–2,000 values.</small>
+<label>Periods per year<select id="period"><option value="252">Daily · 252</option><option value="365">Daily · 365</option><option value="52">Weekly · 52</option><option value="12">Monthly · 12</option></select></label>
+</div>
+</section>
+<section class="panel results">
+<div class="resultTitle"><div><div class="eyebrow" id="metric">Present value</div>
+<output id="big" aria-live="polite">…</output></div><div id="delta"></div></div>
+<div id="stats"></div>
+<div class="lineTitle"><h2 id="chartLabel">Value by discount rate</h2><small id="chartUnit">USD millions</small></div>
+<div id="chart"></div>
+</section>
+<section class="panel insight">
+<h2>Research notes</h2>
+<div id="notes"></div>
+</section>
+<section class="panel matrix">
+<h2 id="gridTitle">Sensitivity table</h2>
+<p id="gridNote">Select a valuation to apply its discount rate and growth assumptions.</p>
+<div id="table"></div>
+</section>
+</div>
+<section id="method">
+<p style="margin-bottom:26px">More Rattle demos · <a href="https://henryzhangpku.github.io/tradingagents-rattle-demo/">TradingAgents ↗</a> · <a href="https://henryzhangpku.github.io/ai-hedge-fund-rattle-demo/">AI Hedge Fund ↗</a></p>
+<h2>How the demo works</h2>
+<details open><summary>Where do the numbers come from?</summary>
+<p>All examples are fictional. The browser runs the finance functions from our independent <a href="https://github.com/TauricResearch/Trading-R1">Trading-R1</a> port. We compiled the executable subset of <a href="https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/dialect">Rattle’s Rust dialect</a> to WebAssembly with Rust. This build has no native Rattle proof verdict. Research notes are generated by rules from your inputs. No live market feeds or language models are called.</p></details>
+<details><summary>Discounted cash flow formula</summary><p>Each cash flow arrives at year-end. At the end of year three, the terminal value is year-three cash flow × (1 + growth) ÷ (discount rate − growth). The engine discounts the cash flows and terminal value back to today. The comparison holds cash flows fixed and uses a 10% discount rate and 2% growth. Totals use full precision before rounding.</p></details>
+<details><summary>Price risk calculations</summary><p>Total return compares the final close with the first. Maximum drawdown is the largest percentage fall from a prior peak. Annualized volatility uses the sample standard deviation of consecutive simple returns times the square root of periods per year. Short samples are illustrative. Use consistently spaced, split-adjusted closes for comparisons.</p></details>
+</section>
+</main>
+<footer class="wrap"><span>Educational demo only · No orders or investment advice</span><a href="https://github.com/henryzhangpku/trading-r1-rattle-demo#credits">Credits &amp; license ↗</a></footer>
+</body></html>

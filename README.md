@@ -1,12 +1,14 @@
 # Trading-R1 in Rattle
 
-![Trading-R1 in Rattle. Trace a valuation from question to cash flow.](docs/assets/cover.png)
+[![Trading-R1 in Rattle. Trace a valuation from question to cash flow.](docs/assets/cover.png)](https://henryzhangpku.github.io/trading-r1-rattle-demo/)
 
 **An LLM financial research CLI that shows its math.** Ask a model to research a company, inspect the evidence behind its answer, or run a discounted cash flow valuation directly from your terminal.
 
 This independent port of [Tauric Research’s Trading-R1](https://github.com/TauricResearch/Trading-R1) uses [Anthropic’s Rattle](https://github.com/anthropics/rattle) for the research loop and finance calculations. The offline examples need **no API key, model download or Python**.
 
-[**Run the demo**](#quick-start) · [**Explore 15 valuations**](#how-much-does-the-discount-rate-matter) · [**Inside Rattle**](docs/research-loop.md) · [**CLI reference**](docs/reference.md)
+[**Open the browser demo ↗**](https://henryzhangpku.github.io/trading-r1-rattle-demo/) · [**Run locally**](#quick-start) · [**Explore 15 valuations**](#how-much-does-the-discount-rate-matter) · [**Inside Rattle**](docs/research-loop.md) · [**CLI reference**](docs/reference.md)
+
+Edit cash flows, explore 15 valuations, paste closing prices or export a report. The browser demo runs calculations and rule-based notes locally using WebAssembly. Live LLM research is available separately through the CLI. [Browser build details](docs/browser.md)
 
 ## Quick start
 

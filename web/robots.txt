@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://henryzhangpku.github.io/trading-r1-rattle-demo/sitemap.xml
