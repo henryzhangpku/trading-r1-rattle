@@ -1,0 +1,8 @@
+{
+  "termination": "answer",
+  "rounds": 2,
+  "text": "Offline example · NPV at 25% [1] = 0",
+  "evidence": [
+    "[1] calc npv 0.25 -100 125\n0"
+  ]
+}

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DCF sensitivity explorer · Trading-R1 in Rattle</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#06151f;color:#eff8ff;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:36px 30px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+header{padding-bottom:24px;border-bottom:1px solid #21404e;font-weight:700;font-size:20px;letter-spacing:-.6px}
+small,code,.tag,th,.kicker{font:13px/1.5 ui-monospace,Menlo,monospace;letter-spacing:.5px}
+a,b,.tag{color:#64eddc}a{text-underline-offset:4px}
+h1{font-size:clamp(33px,5vw,56px);line-height:1.1;letter-spacing:-.05em;margin:34px 0 12px}
+p{color:#b5cbd7;margin:0 0 20px}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:22px;margin:30px 0}
+section{padding:24px;border-radius:18px;border:1px solid #23404f;background:#0a202e;min-width:0}
+h2{font-size:20px;margin:0 0 8px;letter-spacing:-.5px}
+table{width:100%;table-layout:fixed;border-spacing:5px;text-align:center;margin:12px -4px}
+th{color:#b8cddb;height:36px}td,th{padding:0}tr th:first-child{width:16%;text-align:left}
+button{font:inherit;cursor:pointer;border:none;color:inherit;background:#183b4d;border-radius:7px;padding:9px 13px}
+td button{width:100%;font-size:clamp(14px,1.6vw,18px);font-weight:650;padding:15px 0;font-variant-numeric:tabular-nums}
+button:focus-visible,button:hover{outline:2px solid white;outline-offset:1px}
+td button[aria-pressed=true]{background:#64eddc!important;color:#06151f!important;box-shadow:0 0 0 2px #0a202e,0 0 0 3px #64eddc}
+output{display:block;font-size:clamp(50px,7vw,78px);font-weight:650;letter-spacing:-.06em;line-height:1.2;margin:8px 0;color:#64eddc}
+.kicker,small{color:#a1bac8}code{display:block;padding:14px;background:#05151f;color:#c5ebf6;border-radius:9px;overflow-wrap:anywhere;margin-top:12px;letter-spacing:0}
+.rule{border-top:1px solid #264653;margin:24px 0 18px}
+#copy{font-size:13px}footer{font-size:14px;color:#a1bac8}
+@media(max-width:800px){.grid{grid-template-columns:1fr;gap:14px}main{padding:22px 14px}section{padding:16px}header{gap:4px}h1{margin-top:24px}td button{padding:12px 0}table{border-spacing:4px}}
+</style>
+<main>
+<header><span>Trading-R1 <b>in Rattle</b></span><span class="tag">OFFLINE / VALUATION LAB</span></header>
+<h1>What changes the valuation?</h1>
+<p>Three fictional annual cash flows stay fixed at <b>10 → 11 → 12</b>. Select a cell to change the assumptions.</p>
+<div class="grid">
+<section>
+<h2>Discounted cash flow</h2>
+<small>Rows ↓ discount rate &nbsp; Columns → perpetual growth</small>
+<table aria-label="Present value by discount rate and perpetual growth">
+<thead><tr><th scope="col">Rate</th><th scope="col">1%</th><th scope="col">2%</th><th scope="col">3%</th></tr></thead>
+<tbody id="cells"></tbody>
+</table>
+<small>Brighter cells indicate higher present values.</small>
+</section>
+<section>
+<div aria-live="polite">
+<div class="kicker">PRESENT VALUE</div>
+<output id="pv"></output>
+<p id="diff"></p>
+<div class="row"><span>Discount rate</span><b id="rate"></b></div>
+<div class="row"><span>Perpetual growth</span><b id="growth"></b></div>
+</div>
+<div class="rule"></div>
+<div class="row"><strong>Reproduce in Rattle</strong><button id="copy">Copy command</button></div>
+<code id="command"></code>
+</section>
+</div>
+<p>The base case uses a 10% discount rate and 2% perpetual growth. Growth starts after year three. Values are in the same units as the cash flows. The CLI calculated all 15 scenarios before rounding to two decimals.</p>
+<footer><span>For education only · No live market data</span><a href="https://github.com/henryzhangpku/trading-r1-rattle#quick-start">Open the source on GitHub ↗</a></footer>
+</main>
+<script>
+const data = [[165.66,190.16,224.45],[144.68,162.72,186.77],[128.37,142.15,159.86],[115.33,126.15,139.68],[104.66,113.36,123.99]];
+const $=id=>document.getElementById(id);
+const buttons=[];
+function choose(i,j){
+  const value=data[i][j],delta=value-data[2][1];
+  buttons.forEach((button,k)=>button.setAttribute('aria-pressed',k===3*i+j));
+  $('pv').textContent=value.toFixed(2);
+  $('diff').textContent=delta===0?'Base case':Math.abs(delta).toFixed(2)+(delta>0?' above':' below')+' the base case of 142.15';
+  $('rate').textContent=(8+i)+'%';
+  $('growth').textContent=(1+j)+'%';
+  $('command').textContent='./trading-r1 calc dcf '+((8+i)/100).toFixed(2)+' '+((1+j)/100).toFixed(2)+' 10 11 12';
+  $('copy').textContent='Copy command';
+}
+data.forEach((row,i)=>{
+ const tr=$('cells').insertRow(),label=document.createElement('th');
+ label.scope='row';label.textContent=(i+8)+'%';tr.append(label);
+ row.forEach((v,j)=>{
+   const button=document.createElement('button');
+   button.textContent=v.toFixed(2);
+   button.setAttribute('aria-label',(8+i)+'% discount, '+(1+j)+'% growth, value '+v.toFixed(2));
+   button.style.background='hsl('+(204-(v-104)*.25)+' 62% '+(20+(v-104)*.11)+'%)';
+   button.onclick=()=>choose(i,j);
+   tr.insertCell().append(button);buttons.push(button);
+ });
+});
+choose(2,1);
+$('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText($('command').textContent);$('copy').textContent='Copied'}
+ catch{const range=document.createRange();range.selectNodeContents($('command'));window.getSelection().removeAllRanges();window.getSelection().addRange(range);$('copy').textContent='Selected'}
+};
+</script>
+</html>

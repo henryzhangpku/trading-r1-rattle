@@ -70,4 +70,18 @@ for kind in short broken offline; do
 done
 ./trading-r1 --demo > "$CASE/demo"
 grep -q "Offline example" "$CASE/demo"
+# Keep the landing page examples reproducible without a provider.
+./examples/dcf.sh > "$CASE/table"
+diff -u examples/dcf.md "$CASE/table"
+sed -n 's/^const data = \(.*\);$/\1/p' examples/explorer.html |
+    jq -er '.[][]' > "$CASE/grid"
+awk -F'|' '/^\| [0-9]+%/ {for(i=3;i<=5;i++) print $i+0}' "$CASE/table" > "$CASE/expected"
+diff -u "$CASE/expected" "$CASE/grid"
+./examples/dcf.sh 20 22 24 > "$CASE/custom"
+grep -Fq '| 10% | 256.75 | 284.30 | 319.72 |' "$CASE/custom"
+if ./examples/dcf.sh bad > "$CASE/incomplete" 2>/dev/null; then exit 1; fi
+test ! -s "$CASE/incomplete"
+./trading-r1 --demo --json --export "$CASE/demo.md" | jq . > "$CASE/demo.json"
+diff -u examples/demo.json "$CASE/demo.json"
+diff -u examples/report.md "$CASE/demo.md"
 echo "All offline tests passed."
