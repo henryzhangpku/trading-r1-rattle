@@ -18,3 +18,5 @@ Independent educational adaptation by [Henry Zhang](https://github.com/henryzhan
 ## More Rattle demos
 
 [TradingAgents](https://henryzhangpku.github.io/tradingagents-rattle-demo/) · [AI Hedge Fund](https://henryzhangpku.github.io/ai-hedge-fund-rattle-demo/)
+
+[Project source](https://github.com/henryzhangpku/trading-r1-rattle) · [Awesome Rattle Finance](https://github.com/henryzhangpku/awesome-rattle-finance) · [Explore more labs](https://henryzhangpku.github.io/awesome-rattle-finance/)
