@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+use std::io::{self, Write};
+
+pub fn quote(text: &str) -> String {
+    let mut s = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => s.push_str("\\\""),
+            '\\' => s.push_str("\\\\"),
+            '\n' => s.push_str("\\n"),
+            '\t' => s.push_str("\\t"),
+            '\r' => s.push_str("\\r"),
+            _ if (c as u32) < 32 => s.push(' '),
+            _ => s.push(c),
+        }
+    }
+    s.push('"');
+    s
+}
+
+pub fn message(role: &str, text: &str) -> String {
+    format!("{{\"role\":\"{}\",\"content\":{}}}", role, quote(text))
+}
+
+// Frames use one physical line per JSON value. The transport normalizes
+// provider responses, so content never controls framing or command names.
+pub fn send(command: &str, payload: &str) {
+    println!("{} {}", command, payload);
+    io::stdout().flush().unwrap();
+}
+
+pub fn line() -> String {
+    let mut s = String::new();
+    if io::stdin().read_line(&mut s).unwrap() == 0 {
+        eprintln!("Transport closed");
+        std::process::exit(1);
+    }
+    s.trim_end().to_string()
+}
+
+pub struct Call {
+    pub id: String,
+    pub name: String,
+    pub input: String,
+}
+
+pub struct Turn {
+    pub finish: String,
+    pub raw: String,
+    pub content: String,
+    pub calls: Vec<Call>,
+}
+
+pub fn chat(messages: &[String], tools: bool) -> Turn {
+    let schemas = if tools {
+        crate::tools::schemas()
+    } else {
+        String::new()
+    };
+    let request = format!(
+        "{{\"model\":{},\"messages\":[{}]{}}}",
+        quote(&crate::setting("TR1_MODEL")),
+        messages.join(","),
+        schemas
+    );
+    send("chat", &request);
+    let finish = line();
+    let raw = line();
+    let content = line();
+    let count = line().parse::<usize>().unwrap();
+    let mut calls = Vec::new();
+    for _ in 0..count {
+        calls.push(Call {
+            id: line(),
+            name: line(),
+            input: line(),
+        });
+    }
+    Turn {
+        finish,
+        raw,
+        content,
+        calls,
+    }
+}

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+use crate::wire::Call;
+use crate::{finance, setting, wire};
+
+fn schema(name: &str, description: &str) -> String {
+    format!(
+        r#"{{"type":"function","function":{{"name":"{}","description":{},"parameters":{{"type":"object","properties":{{"input":{{"type":"string"}}}},"required":["input"],"additionalProperties":false}}}}}}"#,
+        name,
+        wire::quote(description)
+    )
+}
+
+const DATA: [(&str, &str); 11] = [
+    (
+        "history",
+        "Recent daily closing prices and realized risk. Input a ticker.",
+    ),
+    ("annual", "Annual US GAAP financial facts. Input a ticker."),
+    (
+        "quarterly",
+        "Quarterly US GAAP financial facts. Input a ticker.",
+    ),
+    ("quote", "Security quote. Input a ticker."),
+    ("profile", "Company profile. Input a ticker."),
+    ("analyst", "Analyst estimates. Input a ticker."),
+    ("filings", "Recent regulatory filings. Input a ticker."),
+    ("calendar", "Company events. Input a ticker."),
+    ("news", "Search financial news. Input a query."),
+    ("rates", "Current yield curve. Input an empty string."),
+    ("macro", "Search economic series. Input a query."),
+];
+
+pub fn schemas() -> String {
+    let mut list = vec![schema("calc", finance::HELP)];
+    if !setting("TAURIC_API_KEY").is_empty() {
+        for (name, description) in DATA {
+            list.push(schema(name, description));
+        }
+    }
+    if !setting("BRAVE_SEARCH_API_KEY").is_empty() {
+        list.push(schema(
+            "search",
+            "Search the web for recent evidence. Input a query.",
+        ));
+    }
+    format!(",\"tools\":[{}]", list.join(","))
+}
+
+// Map only known names to transport operations. Model input is never a URL.
+fn remote(name: &str, input: &str) -> Option<String> {
+    if input.len() > 512 || input.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    if name == "search" {
+        if setting("BRAVE_SEARCH_API_KEY").is_empty() {
+            return None;
+        }
+    } else if setting("TAURIC_API_KEY").is_empty() || !DATA.iter().any(|p| p.0 == name) {
+        return None;
+    }
+    match name {
+        "search" | "news" | "macro" if !input.is_empty() => (),
+        "rates" => (),
+        "quote" | "profile" | "filings" | "calendar" | "analyst" | "annual" | "quarterly"
+        | "history" => {
+            if input.is_empty()
+                || input.len() > 32
+                || !input.starts_with(|c: char| c.is_ascii_alphanumeric())
+                || !input
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    wire::send(name, input);
+    let result = wire::line();
+    if result == "error" || result.is_empty() {
+        return None;
+    }
+    if name == "history" {
+        let prices = wire::line();
+        let mut summary = result;
+        for command in ["risk 252", "rsi 14", "sma 20", "bands 20"] {
+            if let Some(value) = finance::calculate(&format!("{} {}", command, prices)) {
+                summary.push_str(&format!("\n{}: {}", command, value));
+            }
+        }
+        return Some(summary);
+    }
+    let mut excerpt: String = result.chars().take(12000).collect();
+    if excerpt.len() < result.len() {
+        excerpt.push_str(" [truncated]");
+    }
+    Some(excerpt)
+}
+
+pub fn execute(call: &Call, records: &mut Vec<String>) -> String {
+    let result = if call.name == "calc" {
+        finance::calculate(&call.input)
+    } else {
+        remote(&call.name, &call.input)
+    };
+    let content = match result {
+        Some(value) => {
+            let record = format!(
+                "[{}] {} {}\n{}",
+                records.len() + 1,
+                call.name,
+                call.input,
+                value
+            );
+            records.push(wire::quote(&record));
+            record
+        }
+        None => String::from("Tool failed or unavailable. Check arguments. No evidence returned."),
+    };
+    format!(
+        "{{\"role\":\"tool\",\"tool_call_id\":{},\"content\":{}}}",
+        call.id,
+        wire::quote(&content)
+    )
+}

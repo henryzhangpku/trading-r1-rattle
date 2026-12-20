@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Deterministic transport fixture. Record requests before answering.
+set -eu
+request=
+while (($#)); do
+    case $1 in
+        -o) out=$2; shift;;
+        --data-binary) request=${2#@}; shift;;
+        http*) url=$1;;
+    esac
+    shift
+done
+case $url in
+    */history) echo '{"data":[{"date":"c","close":90},{"date":"a","close":100},{"date":"b","close":120}]}' > "$out"; exit;;
+    */quote) echo '{"price":120,"as_of":"fixture"}' > "$out"; exit;;
+    */chat/completions|*/messages) ;;
+    *) exit 22;;
+esac
+n=$(cat "$CASE/count")
+echo $((n+1)) > "$CASE/count"
+cp "$request" "$CASE/$n"
+case $SCENARIO:$n in
+    broken:*) echo '{"choices":[]}' > "$out";;
+    offline:*|fallback:2) exit 22;;
+    short:*) echo '{"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}' > "$out";;
+    anthropic:0) echo '{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"u","name":"calc","input":{"input":"sum 10 2"}}]}' > "$out";;
+    anthropic:*) echo '{"stop_reason":"end_turn","content":[{"type":"text","text":"Twelve"}]}' > "$out";;
+    badtool:0) echo '{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"a","function":{"name":"quote","arguments":"{\"input\":\"../../bad\"}"}}]}}]}' > "$out";;
+    check:2|*:0) cat > "$out" <<'JSON'
+{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[
+{"id":"a","type":"function","function":{"name":"history","arguments":"{\"input\":\"ABC\"}"}},
+{"id":"b","type":"function","function":{"name":"calc","arguments":"{\"input\":\"mul 3 4\"}"}},
+{"id":"c","type":"function","function":{"name":"quote","arguments":"{\"input\":\"ABC\"}"}}]}}]}
+JSON
+    ;;
+    *:1) printf '%s\n' '{"choices":[{"finish_reason":"stop","message":{"content":"Draft [1]\nLine two"}}]}' > "$out";;
+    *) echo '{"choices":[{"finish_reason":"stop","message":{"content":"Revised [2]"}}]}' > "$out";;
+esac

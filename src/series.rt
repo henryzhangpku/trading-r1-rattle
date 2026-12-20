@@ -1,0 +1,106 @@
+// Adapted from Trading-R1 technical indicators and risk tools (Apache-2.0).
+fn average(xs: &[f64]) -> f64 {
+    xs.iter().sum::<f64>() / xs.len() as f64
+}
+
+// Wilder's smoothed averages start at the mean of the first window
+// of changes. A completely flat series has neutral momentum.
+fn rsi(prices: &[f64], window: usize) -> f64 {
+    let mut up = 0.0;
+    let mut down = 0.0;
+    for i in 1..prices.len() {
+        let delta = prices[i] - prices[i - 1];
+        let weight = 1.0 / i.min(window) as f64;
+        up += weight * (delta.max(0.0) - up);
+        down += weight * ((-delta).max(0.0) - down);
+    }
+    if up + down == 0.0 {
+        50.0
+    } else {
+        100.0 * (up / (up + down))
+    }
+}
+
+fn ema(prices: &[f64], window: usize) -> f64 {
+    let mut level = average(&prices[..window]);
+    let alpha = 2.0 / (window + 1) as f64;
+    for &p in &prices[window..] {
+        level += alpha * (p - level);
+    }
+    level
+}
+
+pub fn indicator(name: &str, args: &[f64]) -> Option<String> {
+    let window = args[0] as usize;
+    let prices = &args[1..];
+    if window < 2
+        || window > prices.len()
+        || window as f64 != args[0]
+        || prices.iter().any(|&p| p <= 0.0)
+    {
+        return None;
+    }
+    let tail = &prices[prices.len() - window..];
+    let value = match name {
+        "sma" => average(tail),
+        "ema" => ema(prices, window),
+        "rsi" if prices.len() > window => rsi(prices, window),
+        "bands" => {
+            let center = average(tail);
+            let mut squares = 0.0;
+            for &p in tail {
+                squares += (p - center) * (p - center);
+            }
+            let width = 2.0 * (squares / window as f64).sqrt();
+            if !(center + width).is_finite() {
+                return None;
+            }
+            return Some(format!(
+                "lower={} middle={} upper={}",
+                center - width,
+                center,
+                center + width
+            ));
+        }
+        _ => return None,
+    };
+    if value.is_finite() {
+        Some(value.to_string())
+    } else {
+        None
+    }
+}
+
+// Inputs are pairs for the same date. Both series use simple returns.
+pub fn paired(name: &str, prices: &[f64]) -> Option<f64> {
+    if prices.len() < 6 || prices.len() % 2 != 0 || prices.iter().any(|&p| p <= 0.0) {
+        return None;
+    }
+    let mut asset = Vec::new();
+    let mut market = Vec::new();
+    for i in 1..prices.len() / 2 {
+        let j = 2 * i;
+        asset.push(prices[j] / prices[j - 2] - 1.0);
+        market.push(prices[j + 1] / prices[j - 1] - 1.0);
+    }
+    let a = average(&asset);
+    let b = average(&market);
+    let mut xy = 0.0;
+    let mut xx = 0.0;
+    let mut yy = 0.0;
+    for i in 0..asset.len() {
+        let x = asset[i] - a;
+        let y = market[i] - b;
+        xy += x * y;
+        xx += x * x;
+        yy += y * y;
+    }
+    if !xx.is_finite() || !yy.is_finite() || yy == 0.0 {
+        return None;
+    }
+    if name == "beta" {
+        Some(xy / yy)
+    } else {
+        Some(xy / xx.sqrt() / yy.sqrt())
+    }
+}

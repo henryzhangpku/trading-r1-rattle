@@ -1,0 +1,8 @@
+Trading-R1 Rattle port
+Derived from Trading-R1, Copyright 2026 Tauric Research
+https://github.com/TauricResearch/Trading-R1/tree/49610d553decaaa0537be85e38a79a4272f3e64f
+
+This independent adaptation rewrites the research loop, context policy, tool
+routing and selected financial calculations in Rattle and replaces the original
+interface and service with a command-line client. Distributed under the
+Apache License, Version 2.0. See LICENSE.

@@ -1,0 +1,193 @@
+// Adapted from Trading-R1 runtime/loop.py (Tauric Research, Apache-2.0).
+use crate::wire::{Turn, chat, message};
+use crate::{number, policy, setting, tools, wire};
+use std::time::Instant;
+
+struct Run {
+    messages: Vec<String>,
+    history_end: usize,
+    records: Vec<String>,
+    start: Instant,
+    seconds: u64,
+    rounds: usize,
+    limit: usize,
+}
+
+impl Run {
+    fn expired(&self) -> bool {
+        self.start.elapsed().as_secs() >= self.seconds
+    }
+
+    // Keep call ids and assistant/tool adjacency intact when reclaiming space.
+    fn compact(&mut self, keep: usize) {
+        let window = number("TR1_WINDOW", 32768).min(10000000);
+        let budget = policy::threshold(window, 4096, window * 4 / 5);
+        let mut chars = 0;
+        let mut sizes = Vec::new();
+        for m in &self.messages {
+            let size = m.chars().count() + 16;
+            chars += size;
+            sizes.push(size);
+        }
+        // Drop whole historical question/answer pairs first. Never orphan
+        // a tool result or remove the current question.
+        let mut first = 1;
+        while first + 1 < self.history_end && (chars + 3) / 4 > budget {
+            chars -= sizes[first] + sizes[first + 1];
+            first += 2;
+        }
+        if first > 1 {
+            self.messages.drain(1..first);
+            self.history_end -= first - 1;
+        }
+        if (chars + 3) / 4 <= budget {
+            return;
+        }
+        let mut seen = 0;
+        for m in self.messages.iter_mut().rev() {
+            if m.starts_with("{\"role\":\"tool\",") {
+                seen += 1;
+                if seen > keep && m.len() > 256 {
+                    if let Some(i) = m.find(",\"content\":") {
+                        *m = format!("{},\"content\":\"[Earlier result trimmed]\"}}", &m[..i]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn dispatch(&mut self, turn: Turn) {
+        self.messages.push(turn.raw);
+        for call in turn.calls {
+            eprintln!("  · {}", call.name);
+            self.messages.push(tools::execute(&call, &mut self.records));
+        }
+    }
+
+    // Verification uses a disposable transcript. A failed optional pass
+    // never replaces the answer or contaminates subsequent session history.
+    fn review(&mut self, draft: &str, verify: bool) -> Option<String> {
+        self.messages
+            .push(format!("{{\"role\":\"assistant\",\"content\":{}}}", draft));
+        let instruction = if verify {
+            "Check each figure against evidence. Recompute as necessary. Return the complete corrected report."
+        } else {
+            "Review the report against the sources. Remove unsupported claims and return the complete report."
+        };
+        self.messages.push(message("user", instruction));
+        let max = if verify {
+            number("TR1_CHECKS", 2).min(10)
+        } else {
+            0
+        };
+        for step in 0..=max {
+            if self.expired() {
+                break;
+            }
+            if step == max && verify {
+                self.messages.push(message("user", "Write the report now."));
+            }
+            let turn = chat(&self.messages, step < max);
+            if self.expired() {
+                break;
+            }
+            if turn.calls.is_empty() {
+                if turn.finish == "stop" && turn.content != "\"\"" {
+                    return Some(turn.content);
+                }
+                break;
+            }
+            if step == max {
+                break;
+            }
+            self.dispatch(turn);
+        }
+        None
+    }
+
+    fn report(&mut self) {
+        self.compact(0);
+        self.messages.push(message("user", "Research budget reached. Report only what the evidence supports. State outstanding gaps."));
+        let answer = chat(&self.messages, false);
+        if answer.finish == "stop" && answer.content != "\"\"" && answer.calls.is_empty() {
+            self.done("budget_report", &answer.content);
+        } else if self.rounds >= self.limit {
+            self.done("max_rounds", "\"\"");
+        } else {
+            self.done("timeout", "\"\"");
+        }
+    }
+
+    fn done(&self, status: &str, content: &str) {
+        wire::send(
+            "done",
+            &format!(
+                "{{\"termination\":\"{}\",\"rounds\":{},\"text\":{},\"evidence\":[{}]}}",
+                status,
+                self.rounds,
+                content,
+                self.records.join(",")
+            ),
+        );
+    }
+
+    fn drive(&mut self) {
+        loop {
+            if self.rounds > 0 && (self.rounds >= self.limit || self.expired()) {
+                self.report();
+                return;
+            }
+            self.rounds += 1;
+            eprintln!("Research round {}", self.rounds);
+            self.compact(2);
+            let turn = chat(&self.messages, true);
+            if turn.finish == "length" {
+                self.done("length", &turn.content);
+                return;
+            }
+            if !turn.calls.is_empty() && (turn.finish == "tool_calls" || turn.finish == "stop") {
+                self.dispatch(turn);
+                continue;
+            }
+            if turn.finish != "stop" || turn.content == "\"\"" {
+                self.done("error", "\"\"");
+                return;
+            }
+            let mut answer = turn.content;
+            let check = setting("TR1_REVIEW");
+            if !self.records.is_empty() && (check == "verify" || check == "ground") {
+                if let Some(revised) = self.review(&answer, check == "verify") {
+                    answer = revised;
+                }
+            }
+            self.done("answer", &answer);
+            return;
+        }
+    }
+}
+
+pub fn run(question: &str) {
+    let mut messages = vec![message("system", &policy::prompt(&setting("TR1_MODE")))];
+    let history = setting("TR1_HISTORY");
+    if !history.is_empty() {
+        if let Ok(text) = std::fs::read_to_string(&history) {
+            for line in text.lines() {
+                if !line.is_empty() {
+                    messages.push(line.to_string());
+                }
+            }
+        }
+    }
+    let history_end = messages.len();
+    messages.push(message("user", question));
+    let mut run = Run {
+        history_end,
+        messages,
+        records: Vec::new(),
+        start: Instant::now(),
+        seconds: number("TR1_SECONDS", 180) as u64,
+        rounds: 0,
+        limit: number("TR1_ROUNDS", 12).clamp(1, 100),
+    };
+    run.drive();
+}

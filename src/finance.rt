@@ -1,0 +1,142 @@
+// Cash flows and time series adapted from Trading-R1 (Apache-2.0).
+// All rates are decimal per period. Time zero is the first cash flow.
+fn npv(rate: f64, flows: &[f64]) -> f64 {
+    let mut value = 0.0;
+    for &flow in flows.iter().rev() {
+        value = flow + value / (1.0 + rate);
+    }
+    value
+}
+
+fn irr(flows: &[f64]) -> Option<f64> {
+    let mut lo = -0.99;
+    let mut hi = 10.0;
+    let left = npv(lo, flows);
+    let right = npv(hi, flows);
+    if left.is_nan() || right.is_nan() {
+        return None;
+    }
+    if left == 0.0 {
+        return Some(lo);
+    }
+    if right == 0.0 {
+        return Some(hi);
+    }
+    if (left < 0.0) == (right < 0.0) {
+        return None;
+    }
+    for _ in 0..64 {
+        let mid = (lo + hi) / 2.0;
+        let value = npv(mid, flows);
+        if value.is_nan() {
+            return None;
+        }
+        if value == 0.0 {
+            return Some(mid);
+        }
+        if (value < 0.0) == (left < 0.0) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some((lo + hi) / 2.0)
+}
+
+fn mean(xs: &[f64]) -> f64 {
+    xs.iter().sum::<f64>() / xs.len() as f64
+}
+
+fn deviation(xs: &[f64]) -> f64 {
+    let avg = mean(xs);
+    let mut total = 0.0;
+    for &x in xs {
+        total += (x - avg) * (x - avg);
+    }
+    (total / (xs.len() - 1) as f64).sqrt()
+}
+
+fn risk(prices: &[f64], periods: f64) -> Option<String> {
+    if periods < 1.0 || periods > 525600.0 {
+        return None;
+    }
+    let mut peak = prices[0];
+    let mut drawdown = 0.0_f64;
+    let mut returns = Vec::new();
+    for i in 1..prices.len() {
+        peak = peak.max(prices[i]);
+        drawdown = drawdown.min(prices[i] / peak - 1.0);
+        returns.push(prices[i] / prices[i - 1] - 1.0);
+    }
+    let total = prices[prices.len() - 1] / prices[0] - 1.0;
+    let volatility = deviation(&returns) * periods.sqrt();
+    if !total.is_finite() || !volatility.is_finite() {
+        return None;
+    }
+    Some(format!(
+        "total_return={} annual_volatility={} max_drawdown={}",
+        total, volatility, drawdown
+    ))
+}
+
+pub fn calculate(input: &str) -> Option<String> {
+    let mut parts = input.split_whitespace();
+    let op = parts.next()?;
+    let mut xs = Vec::new();
+    for part in parts {
+        let x = part.parse::<f64>().ok()?;
+        if !x.is_finite() || xs.len() >= 50001 {
+            return None;
+        }
+        xs.push(x);
+    }
+    let n = xs.len();
+    if n == 0 {
+        return None;
+    }
+    let a = xs[0];
+    let value = match op {
+        "sma" | "ema" | "rsi" | "bands" => return crate::series::indicator(op, &xs),
+        "beta" | "correlation" => crate::series::paired(op, &xs)?,
+        "pow" if n == 2 => a.powf(xs[1]),
+        "npv" if n >= 2 && a > -1.0 => npv(a, &xs[1..]),
+        "irr" if n >= 2 && xs.iter().any(|&x| x != 0.0) => irr(&xs)?,
+        "risk" if n >= 4 && xs[1..].iter().all(|&x| x > 0.0) => return risk(&xs[1..], a),
+        "sum" => xs.iter().sum(),
+        "mean" => mean(&xs),
+        "stdev" if n >= 2 => deviation(&xs),
+        "sub" if n == 2 => a - xs[1],
+        "mul" if n == 2 => a * xs[1],
+        "div" if n == 2 && xs[1] != 0.0 => a / xs[1],
+        "growth" if n == 2 && a != 0.0 => xs[1] / a - 1.0,
+        "bond" if n == 4 => {
+            // face, coupon per period (rate), yield per period, periods
+            let m = xs[3] as usize;
+            if m == 0 || m > 10000 || m as f64 != xs[3] || xs[2] <= -1.0 || a <= 0.0 {
+                return None;
+            }
+            let mut pv = a;
+            for _ in 0..m {
+                pv = (pv + a * xs[1]) / (1.0 + xs[2]);
+            }
+            pv
+        }
+        "dcf" if n >= 3 && a > xs[1] && xs[1] > -1.0 => {
+            // Discount explicit flows starting at t=1 plus Gordon terminal value.
+            let terminal = xs[n - 1] * (1.0 + xs[1]) / (a - xs[1]);
+            let mut pv = terminal;
+            for &flow in xs[2..].iter().rev() {
+                pv = (pv + flow) / (1.0 + a);
+            }
+            pv
+        }
+        _ => return None,
+    };
+    if value.is_finite() {
+        Some(value.to_string())
+    } else {
+        None
+    }
+}
+
+pub const HELP: &str = "Space-separated numbers, decimal rates. Commands: pow base exponent; sma/ema/rsi/bands window prices...; beta/correlation asset1 benchmark1 asset2 benchmark2 ... (aligned pairs, oldest first); sum/mean/stdev values; sub/mul/div a b; growth old new; npv rate flow0 flow1 ...; irr flow0 flow1 ...; bond face coupon_rate yield periods; dcf discount terminal_growth flow1 ...; risk periods_per_year price1 price2 price3 ... (oldest first).";

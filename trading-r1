@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# I/O adapter for Rattle. No shell evaluation of provider or model text.
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")" && pwd)
+engine=${TR1_ENGINE:-$root/.build/engine}
+usage() {
+    cat <<'HELP'
+trading-r1 [--mode auto|analytical|research] [--profile tauric|gpt|vllm|ollama|gemini|anthropic]
+           [--session NAME] [--export FILE] [--json] [--verify|--ground] [QUESTION]
+trading-r1 calc OP NUMBERS...
+trading-r1 --demo
+HELP
+}
+profile=${TR1_PROFILE:-}
+mode=${TR1_MODE:-auto}
+session=
+report=
+json=0
+demo=0
+while (($#)); do
+    case $1 in
+        --help|-h) usage; exit 0;;
+        --mode) mode=${2:?mode required}; shift 2;;
+        --profile) profile=${2:?profile required}; shift 2;;
+        --session) session=${2:?session required}; shift 2;;
+        --export) report=${2:?filename required}; shift 2;;
+        --verify) export TR1_REVIEW=verify; shift;;
+        --ground) export TR1_REVIEW=ground; shift;;
+        --json) json=1; shift;;
+        --demo) demo=1; shift;;
+        --) shift; break;;
+        --*) usage >&2; exit 2;;
+        *) break;;
+    esac
+done
+if [[ ! -x $engine ]]; then echo "Build with make or set TR1_ENGINE" >&2; exit 1; fi
+if [[ ${1:-} == calc ]]; then exec "$engine" "$@"; fi
+case $mode in auto|research|analytical) ;; *) usage >&2; exit 2;; esac
+export TR1_MODE=$mode
+if ((demo)); then
+    profile=vllm
+    unset TAURIC_API_KEY BRAVE_SEARCH_API_KEY
+    set -- "What is the NPV of -100 today and 125 in one period at 25%?"
+fi
+if [[ -z $profile ]]; then
+    if [[ -n ${OPENAI_API_KEY:-} ]]; then profile=gpt
+    elif [[ -n ${ANTHROPIC_API_KEY:-} ]]; then profile=anthropic
+    elif [[ -n ${GEMINI_API_KEY:-} ]]; then profile=gemini
+    elif [[ -n ${TAURIC_API_KEY:-} ]]; then profile=tauric
+    else profile=vllm; fi
+fi
+case $profile in
+    anthropic) url=https://api.anthropic.com/v1; key=${ANTHROPIC_API_KEY:?missing key}; model=claude-sonnet-5-5;;
+    tauric) url=https://api.tauric.ai/v1; key=${TAURIC_API_KEY:?missing key}; model=tauric;;
+    gpt) url=https://api.openai.com/v1; key=${OPENAI_API_KEY:?missing key}; model=gpt-4.1;;
+    gemini) url=https://generativelanguage.googleapis.com/v1beta/openai; key=${GEMINI_API_KEY:?missing key}; model=gemini-3.8-flash;;
+    vllm) url=${TR1_VLLM_BASE_URL:-http://127.0.0.1:8000/v1}; key=${TR1_VLLM_KEY:-}; model=Qwen3.8-27B;;
+    ollama) url=${TR1_OLLAMA_BASE_URL:-http://127.0.0.1:11434/v1}; key=ollama; model=gemma4:e4b;;
+    *) usage >&2; exit 2;;
+esac
+export TR1_MODEL=${TR1_MODEL:-$model}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkfifo "$tmp/reply"
+export TR1_HISTORY=$tmp/history
+if [[ -n $session ]]; then
+    [[ $session =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid session name" >&2; exit 2; }
+    store=${TR1_HOME:-$HOME/.trading-r1-rattle}
+    mkdir -p "$store"
+    TR1_HISTORY=$store/$session.jsonl
+fi
+# Keep credentials off the curl command line.
+printf 'Content-Type: application/json\n' > "$tmp/model"
+if [[ $profile == anthropic ]]; then
+    printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$key" >> "$tmp/model"
+elif [[ -n $key ]]; then printf 'Authorization: Bearer %s\n' "$key" >> "$tmp/model"; fi
+printf 'Authorization: Bearer %s\n' "${TAURIC_API_KEY:-}" > "$tmp/data"
+printf 'X-Subscription-Token: %s\n' "${BRAVE_SEARCH_API_KEY:-}" > "$tmp/web"
+fetch() {
+    curl -q -fsS --connect-timeout 8 --max-time 90 --retry 2 --retry-max-time 100 \
+        --max-filesize 8388608 "$@" -o "$tmp/body"
+}
+data() {
+    local base=https://api.tauric.ai/v1
+    case $1 in
+        search) fetch -H "@$tmp/web" -G https://api.search.brave.com/res/v1/web/search --data-urlencode "q=$2" --data count=5;;
+        news) fetch -H "@$tmp/data" -G "$base/news/search" --data-urlencode "q=$2" --data limit=8;;
+        macro) fetch -H "@$tmp/data" -G "$base/series" --data-urlencode "q=$2" --data limit=8;;
+        rates) fetch -H "@$tmp/data" "$base/markets/rates/yield-curve";;
+        annual|quarterly)
+            fetch -H "@$tmp/data" -G "$base/securities/$2/financials" --data "period_type=$1" \
+                --data limit=4 --data view=continuity \
+                --data-urlencode 'concepts=us-gaap:Revenues,us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax,us-gaap:NetIncomeLoss,us-gaap:OperatingIncomeLoss,us-gaap:EarningsPerShareDiluted';;
+        quote|profile|analyst|filings|calendar|history) fetch -H "@$tmp/data" "$base/securities/$2/$1";;
+        *) return 1;;
+    esac
+}
+complete() {
+    if [[ $profile == anthropic ]]; then
+        jq -e -f "$root/scripts/anthropic.jq" "$tmp/request" > "$tmp/blocks" &&
+            fetch -H "@$tmp/model" --data-binary "@$tmp/blocks" "$url/messages" &&
+            jq -e -f "$root/scripts/normalize.jq" "$tmp/body" > "$tmp/normalized" &&
+            mv "$tmp/normalized" "$tmp/body"
+    else
+        fetch -H "@$tmp/model" --data-binary "@$tmp/request" "${url%/}/chat/completions"
+    fi
+}
+transport() {
+    local op value step=0
+    while IFS=' ' read -r op value; do
+        case $op in
+            chat)
+                step=$((step+1))
+                printf '%s\n' "$value" > "$tmp/request"
+                if ((demo)); then
+                    if ((step==1)); then
+                        echo '{"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"demo","type":"function","function":{"name":"calc","arguments":"{\"input\":\"npv 0.25 -100 125\"}"}}]}}]}' > "$tmp/body"
+                    else
+                        jq '{choices:[{finish_reason:"stop", message:{content:("Offline example · NPV at 25% [1] = " + (.messages|map(select(.role=="tool"))|first.content|split("\n")|last))}}]}' "$tmp/request" > "$tmp/body"
+                    fi
+                elif ! complete; then
+                    printf 'error\n{}\n""\n0\n'
+                    continue
+                fi
+                if jq -ers 'if length==1 then .[0] else error("Expected one response") end' "$tmp/body" |
+                   jq -rf "$root/scripts/decode.jq" > "$tmp/frame"; then
+                    cat "$tmp/frame"
+                else
+                    printf 'error\n{}\n""\n0\n'
+                fi;;
+            done) printf '%s\n' "$value" > "$tmp/result"; return 0;;
+            history)
+                if data "$op" "$value" && jq -rs 'if length==1 then .[0] else error("Invalid history") end' "$tmp/body" |
+                    jq -rf "$root/scripts/history.jq" > "$tmp/frame"; then
+                    cat "$tmp/frame"
+                else echo error; fi;;
+            *)
+                if data "$op" "$value" && jq -ces 'if length==1 then .[0] else empty end' "$tmp/body" > "$tmp/frame"; then
+                    cat "$tmp/frame"
+                else echo error; fi;;
+        esac
+    done
+    return 1
+}
+ask() {
+    local question=$1
+    # The reply path is a FIFO, opened on both ends for this turn only.
+    # shellcheck disable=SC2094
+    "$engine" ask "$question" < "$tmp/reply" | transport > "$tmp/reply" || return 1
+    if ((json)); then cat "$tmp/result"
+    else jq -r '(.text, (if (.evidence|length)>0 then "\nEvidence", (.evidence[] | split("\n")[0]) else empty end))
+        | gsub("[\u0000-\u0008\u000b-\u001f\u007f-\u009f]";"")' "$tmp/result"; fi
+    if ! jq -e '.termination=="answer" or .termination=="budget_report"' "$tmp/result" >/dev/null; then
+        jq -r '"Research stopped: "+.termination' "$tmp/result" >&2
+        return 1
+    fi
+    jq -c --arg q "$question" '{role:"user",content:$q},{role:"assistant",content:.text}' "$tmp/result" >> "$TR1_HISTORY"
+    if [[ -n $report ]]; then
+        jq -r '.text, (if (.evidence|length)>0 then "\n## Evidence\n", (.evidence[]|"    "+gsub("\n";"\n    ")) else empty end)' "$tmp/result" > "$report"
+    fi
+}
+if (($#)); then ask "$*"; exit; fi
+echo "Trading-R1 · $profile · /mode NAME, /new, /quit" >&2
+while IFS= read -r -p '> ' question; do
+    case $question in
+        /quit) break;;
+        /new) TR1_HISTORY=$(mktemp "$tmp/history.XXXXXX");;
+        '/mode auto'|'/mode research'|'/mode analytical') TR1_MODE=${question#* };;
+        '') continue;;
+        *) ask "$question" || echo "Could not complete this turn" >&2;;
+    esac
+done

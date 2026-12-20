@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod finance;
+mod policy;
+mod research;
+mod series;
+mod tools;
+mod wire;
+
+use std::env;
+
+fn setting(key: &str) -> String {
+    env::var(key).unwrap_or_default()
+}
+
+fn number(key: &str, default: usize) -> usize {
+    setting(key).parse().unwrap_or(default)
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() {
+        return;
+    }
+    if args[0] == "calc" {
+        match finance::calculate(&args[1..].join(" ")) {
+            Some(result) => println!("{}", result),
+            None => {
+                eprintln!(
+                    "Invalid calculation or no finite solution. {}",
+                    finance::HELP
+                );
+                std::process::exit(2);
+            }
+        }
+    } else if args[0] == "ask" {
+        research::run(&args[1..].join(" "));
+    } else {
+        eprintln!("Expected ask or calc");
+        std::process::exit(2);
+    }
+}
